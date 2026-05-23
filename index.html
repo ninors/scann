@@ -3,9 +3,9 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>StockPro - Scan Instantané Sécurisé</title>
+    <title>StockPro - Scan Matériel Ultra-Rapide</title>
     
-    <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.19.1/umd/index.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/barcode-detector@2.2.2/dist/index.umd.min.js"></script>
 
     <style>
         :root {
@@ -33,7 +33,7 @@
         .container { max-width: 480px; margin: 0 auto; padding: 16px; display: none; }
         .active-tab { display: block; }
 
-        /* Viseur Caméra Pleine Vitesse */
+        /* Caméra Performance Matérielle */
         .scanner-card {
             background: #000; border-radius: 16px; overflow: hidden;
             box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15); position: relative;
@@ -47,7 +47,7 @@
             background: rgba(0,0,0,0.1); pointer-events: none; z-index: 10;
         }
         .laser-box {
-            width: 85%; height: 45%; border: 2px solid var(--success); border-radius: 12px;
+            width: 85%; height: 45%; border: 2px solid var(--primary); border-radius: 12px;
             position: relative; box-shadow: 0 0 0 2000px rgba(0, 0, 0, 0.4);
         }
 
@@ -66,7 +66,7 @@
             border-color: var(--primary); background: #eff6ff; color: var(--primary);
         }
 
-        /* Plan de Stockage Interactif */
+        /* Plan Interactif */
         .map-container {
             position: relative; width: 100%; background: #002244; border-radius: 12px;
             overflow: hidden; margin-top: 8px; border: 1px solid #cbd5e1; aspect-ratio: 1.22;
@@ -133,7 +133,7 @@
 
     <div id="tab-scan" class="container active-tab">
         <div class="scanner-card">
-            <video id="video-preview"></video>
+            <video id="video-preview" autoplay playsinline muted></video>
             <div class="scanner-overlay"><div class="laser-box"></div></div>
         </div>
         <div id="action-zone" style="display: none;"></div>
@@ -146,7 +146,7 @@
         
         <div id="inventory-scan-container" style="display:none; margin-bottom: 16px;">
             <div class="scanner-card" style="aspect-ratio: 16/9;">
-                <video id="video-preview-search"></video>
+                <video id="video-preview-search" autoplay playsinline muted></video>
             </div>
             <button class="btn btn-secondary" onclick="stopInventoryScanner()">Fermer le scanneur</button>
         </div>
@@ -168,14 +168,20 @@
         let memoryCache = JSON.parse(localStorage.getItem('stockpro_memory')) || {}; 
         let currentInventory = JSON.parse(localStorage.getItem('stockpro_inventory')) || [];
         
-        const codeReader = new ZXing.BrowserMultiFormatReader();
+        let localStream = null;
+        let scanInterval = null;
         let isScanLocked = false;
         let selectedType = 'don'; 
         let currentMarkerCoords = null;
 
-        // Variables pour la double validation ultra-rapide
+        // Variables de double vérification matérielle
         let lastScannedCode = null;
         let lastScanTime = 0;
+
+        // Initialisation de l'API BarcodeDetector (détection par puce graphique/matérielle)
+        const barcodeDetector = new BarcodeDetector.BarcodeDetector({
+            formats: ['ean_13', 'ean_8', 'upc_a']
+        });
 
         window.addEventListener('DOMContentLoaded', () => { switchView('scan'); });
 
@@ -185,73 +191,110 @@
             document.getElementById(`tab-${target}`).classList.add('active-tab');
             document.getElementById(`btn-tab-${target}`).classList.add('active');
 
-            codeReader.reset();
-            stopInventoryScanner();
-            lastScannedCode = null;
+            stopCameras();
 
             if (target === 'scan') {
-                initZxingScanner();
+                initHardwareScanner();
             } else {
                 renderInventoryList();
             }
         }
 
-        // --- SCANNER PRINCIPAL AVEC DOUBLE VALIDATION EN MILLISECONDES ---
-        function initZxingScanner() {
-            document.getElementById('action-zone').style.display = "none";
+        function stopCameras() {
+            clearInterval(scanInterval);
+            if (localStream) {
+                localStream.getTracks().forEach(track => track.stop());
+                localStream = null;
+            }
             isScanLocked = false;
             lastScannedCode = null;
-
-            codeReader.decodeFromVideoDevice(null, 'video-preview', (result, err) => {
-                if (result && !isScanLocked) {
-                    let code = result.text;
-                    
-                    if (code && (code.length === 13 || code.length === 8)) {
-                        let now = Date.now();
-
-                        // FILTRE DOUBLE VERIFICATION INSTANTANÉE
-                        if (code === lastScannedCode && (now - lastScanTime) < 800) {
-                            // Validé ! C'est la deuxième fois de suite qu'on lit le même ID très rapidement
-                            isScanLocked = true;
-                            codeReader.reset();
-                            if (navigator.vibrate) navigator.vibrate(80);
-                            openProcessingForm(code);
-                        } else {
-                            // Premier passage du code, on le mémorise et on attend la frame suivante (instant(s) après)
-                            lastScannedCode = code;
-                            lastScanTime = now;
-                        }
-                    }
-                }
-            });
         }
 
-        // --- SCANNER DE L'ONGLET INVENTAIRE AVEC DOUBLE VALIDATION ---
-        function startInventoryScanner() {
+        // --- CORE SCANNER : INJECTION DES FLUX ET DÉTECTION HARDWARE (100% INSTANTANÉ) ---
+        async function initHardwareScanner() {
+            document.getElementById('action-zone').style.display = "none";
+            stopCameras();
+
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "environment", focusMode: "continuous" }
+                });
+                
+                const video = document.getElementById('video-preview');
+                video.srcObject = localStream;
+
+                // Boucle de traitement haute fréquence (analyse l'image brute de la caméra)
+                scanInterval = setInterval(async () => {
+                    if (isScanLocked || video.readyState < 2) return;
+
+                    try {
+                        const barcodes = await barcodeDetector.detect(video);
+                        if (barcodes.length > 0) {
+                            let code = barcodes[0].rawValue;
+                            
+                            if (code && (code.length === 13 || code.length === 8)) {
+                                let now = Date.now();
+
+                                // SÉCURITÉ DOUBLE VALIDATION EN MILLISECONDES
+                                if (code === lastScannedCode && (now - lastScanTime) < 600) {
+                                    isScanLocked = true;
+                                    stopCameras();
+                                    if (navigator.vibrate) navigator.vibrate(80);
+                                    openProcessingForm(code);
+                                } else {
+                                    lastScannedCode = code;
+                                    lastScanTime = now;
+                                }
+                            }
+                        }
+                    } catch (e) {
+                        console.error("Erreur d'analyse matérielle: ", e);
+                    }
+                }, 40); // 40ms = Analyse ultra-rapide de 25 images par seconde
+
+            } catch (err) {
+                alert("Impossible d'accéder à l'appareil photo du smartphone.");
+            }
+        }
+
+        // --- SCANNER DE L'ONGLET INVENTAIRE ---
+        async function startInventoryScanner() {
             document.getElementById('inventory-scan-container').style.display = "block";
             let searchLastCode = null;
             let searchLastTime = 0;
 
-            codeReader.decodeFromVideoDevice(null, 'video-preview-search', (result, err) => {
-                if (result) {
-                    let code = result.text;
-                    if (code && (code.length === 13 || code.length === 8)) {
-                        let now = Date.now();
-                        
-                        if (code === searchLastCode && (now - searchLastTime) < 800) {
-                            codeReader.reset();
-                            document.getElementById('inventory-scan-container').style.display = "none";
-                            showProductDetails(code);
-                        } else {
-                            searchLastCode = code;
-                            searchLastTime = now;
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "environment" }
+                });
+                const videoSearch = document.getElementById('video-preview-search');
+                videoSearch.srcObject = localStream;
+
+                scanInterval = setInterval(async () => {
+                    if (videoSearch.readyState < 2) return;
+                    const barcodes = await barcodeDetector.detect(videoSearch);
+                    if (barcodes.length > 0) {
+                        let code = barcodes[0].rawValue;
+                        if (code && (code.length === 13 || code.length === 8)) {
+                            let now = Date.now();
+                            if (code === searchLastCode && (now - searchLastTime) < 600) {
+                                stopCameras();
+                                document.getElementById('inventory-scan-container').style.display = "none";
+                                showProductDetails(code);
+                            } else {
+                                searchLastCode = code;
+                                searchLastTime = now;
+                            }
                         }
                     }
-                }
-            });
+                }, 40);
+            } catch (err) {
+                console.error(err);
+            }
         }
 
         function stopInventoryScanner() {
+            stopCameras();
             document.getElementById('inventory-scan-container').style.display = "none";
         }
 
@@ -293,7 +336,7 @@
                     </div>
 
                     <button class="btn" id="btn-submit-save">💾 Enregistrer l'article</button>
-                    <button class="btn btn-secondary" onclick="initZxingScanner()">Annuler</button>
+                    <button class="btn btn-secondary" onclick="initHardwareScanner()">Annuler</button>
                 </div>
             `;
 
@@ -335,7 +378,7 @@
         function saveData(barcode) {
             const name = document.getElementById('form-name').value.trim();
             if (!name) { alert("Le nom est obligatoire."); return; }
-            if (selectedType === 'stock' && !currentMarkerCoords) { alert("Veuillez marquer un emplacement sur le plan."); return; }
+            if (selectedType === 'stock' && !currentMarkerCoords) { alert("Marquez un emplacement sur le plan."); return; }
 
             let productData = { name: name, type: selectedType, coords: selectedType === 'stock' ? currentMarkerCoords : null };
             
@@ -345,7 +388,7 @@
             currentInventory.push({ id: Date.now(), barcode: barcode, ...productData, date: new Date().toLocaleDateString('fr-FR') });
             localStorage.setItem('stockpro_inventory', JSON.stringify(currentInventory));
 
-            initZxingScanner();
+            initHardwareScanner();
         }
 
         // --- AFFICHAGE DES INFOS PRODUIT ---
@@ -399,7 +442,7 @@
                 return;
             }
 
-            [...filtered].reverse().forEach((item, index) => {
+            [...filtered].reverse().forEach((item) => {
                 container.innerHTML += `
                     <div class="list-item" onclick="showProductDetails('${item.barcode}')" style="cursor:pointer;">
                         <div>
@@ -413,7 +456,7 @@
         }
 
         function clearFullInventory() {
-            if (confirm("Voulez-vous vider l'inventaire ? (Le cache reste mémorisé).")) {
+            if (confirm("Voulez-vous vider l'inventaire courant ?")) {
                 currentInventory = []; localStorage.setItem('stockpro_inventory', JSON.stringify(currentInventory)); renderInventoryList();
             }
         }
