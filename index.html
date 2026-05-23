@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>StockPro - Gestion Interactive</title>
+    <title>StockPro - Scan Instantané Sécurisé</title>
     
     <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.19.1/umd/index.min.js"></script>
 
@@ -33,7 +33,7 @@
         .container { max-width: 480px; margin: 0 auto; padding: 16px; display: none; }
         .active-tab { display: block; }
 
-        /* Viseur Caméra */
+        /* Viseur Caméra Pleine Vitesse */
         .scanner-card {
             background: #000; border-radius: 16px; overflow: hidden;
             box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15); position: relative;
@@ -51,21 +51,19 @@
             position: relative; box-shadow: 0 0 0 2000px rgba(0, 0, 0, 0.4);
         }
 
-        /* Formulaires & Cartes */
+        /* Formulaires */
         .card-form {
             background: var(--card); border-radius: 16px; padding: 20px; margin-top: 16px;
             box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05); border: 1px solid #e2e8f0;
         }
 
-        .radio-tile-group {
-            display: flex; gap: 12px; margin-bottom: 16px;
-        }
+        .radio-tile-group { display: flex; gap: 12px; margin-bottom: 16px; }
         .radio-tile {
             flex: 1; text-align: center; padding: 12px; border: 2px solid #cbd5e1;
-            border-radius: 10px; cursor: pointer; font-weight: 600; transition: all 0.2s;
+            border-radius: 10px; cursor: pointer; font-weight: 600;
         }
         .radio-tile.selected {
-            border-color: var(--primary); background: var(--primary-light); color: var(--primary);
+            border-color: var(--primary); background: #eff6ff; color: var(--primary);
         }
 
         /* Plan de Stockage Interactif */
@@ -73,15 +71,11 @@
             position: relative; width: 100%; background: #002244; border-radius: 12px;
             overflow: hidden; margin-top: 8px; border: 1px solid #cbd5e1; aspect-ratio: 1.22;
         }
-        .map-bg {
-            position: absolute; inset: 0; width: 100%; height: 100%;
-        }
-        /* Zone rouge personnalisée du plan */
+        .map-bg { position: absolute; inset: 0; width: 100%; height: 100%; }
         .map-zone-red {
             position: absolute; bottom: 0; left: 0; width: 34%; height: 48%;
             background: #ff0000; border-top-right-radius: 24px; pointer-events: none;
         }
-        /* Obstacles rectangulaires rouges verticaux */
         .map-obstacle-1 {
             position: absolute; top: 0; left: 63%; width: 4%; height: 26%; background: #ff0000; pointer-events: none;
         }
@@ -94,12 +88,11 @@
             box-shadow: 0 0 8px rgba(0,0,0,0.5); z-index: 30; pointer-events: none;
         }
 
-        /* Champ de recherche */
+        /* Recherche & Listes */
         .search-box {
             width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 10px;
             box-sizing: border-box; font-size: 16px; margin-bottom: 16px;
         }
-
         .input-field { margin-bottom: 14px; }
         .input-field label { display: block; font-size: 11px; font-weight: 600; color: var(--gray); margin-bottom: 6px; text-transform: uppercase; }
         .input-field input {
@@ -118,7 +111,6 @@
             border-radius: 12px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
         }
 
-        /* Modal d'affichage infos produit */
         .modal {
             position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex;
             align-items: center; justify-content: center; z-index: 3000; padding: 16px;
@@ -127,15 +119,11 @@
             background: #fff; width: 100%; max-width: 440px; border-radius: 16px; padding: 20px; box-sizing: border-box;
         }
 
-        /* Navigation Dock */
         .navigation-dock {
             position: fixed; bottom: 0; left: 0; width: 100%; background: #ffffff;
             border-top: 1px solid #e2e8f0; display: flex; padding-bottom: 8px; z-index: 2000;
         }
-        .nav-tab-btn {
-            flex: 1; padding: 14px 0; border: none; background: none;
-            font-size: 13px; font-weight: 600; color: var(--gray); cursor: pointer;
-        }
+        .nav-tab-btn { flex: 1; padding: 14px 0; border: none; background: none; font-size: 13px; font-weight: 600; color: var(--gray); cursor: pointer; }
         .nav-tab-btn.active { color: var(--primary); }
     </style>
 </head>
@@ -185,6 +173,10 @@
         let selectedType = 'don'; 
         let currentMarkerCoords = null;
 
+        // Variables pour la double validation ultra-rapide
+        let lastScannedCode = null;
+        let lastScanTime = 0;
+
         window.addEventListener('DOMContentLoaded', () => { switchView('scan'); });
 
         function switchView(target) {
@@ -195,6 +187,7 @@
 
             codeReader.reset();
             stopInventoryScanner();
+            lastScannedCode = null;
 
             if (target === 'scan') {
                 initZxingScanner();
@@ -203,33 +196,57 @@
             }
         }
 
-        // --- NAVIGATION ET SCANNER PRINCIPAL ---
+        // --- SCANNER PRINCIPAL AVEC DOUBLE VALIDATION EN MILLISECONDES ---
         function initZxingScanner() {
             document.getElementById('action-zone').style.display = "none";
             isScanLocked = false;
+            lastScannedCode = null;
 
             codeReader.decodeFromVideoDevice(null, 'video-preview', (result, err) => {
                 if (result && !isScanLocked) {
                     let code = result.text;
+                    
                     if (code && (code.length === 13 || code.length === 8)) {
-                        isScanLocked = true;
-                        codeReader.reset();
-                        if (navigator.vibrate) navigator.vibrate(80);
-                        openProcessingForm(code);
+                        let now = Date.now();
+
+                        // FILTRE DOUBLE VERIFICATION INSTANTANÉE
+                        if (code === lastScannedCode && (now - lastScanTime) < 800) {
+                            // Validé ! C'est la deuxième fois de suite qu'on lit le même ID très rapidement
+                            isScanLocked = true;
+                            codeReader.reset();
+                            if (navigator.vibrate) navigator.vibrate(80);
+                            openProcessingForm(code);
+                        } else {
+                            // Premier passage du code, on le mémorise et on attend la frame suivante (instant(s) après)
+                            lastScannedCode = code;
+                            lastScanTime = now;
+                        }
                     }
                 }
             });
         }
 
-        // --- SCANNER DEPUIS L'ONGLET INVENTAIRE ---
+        // --- SCANNER DE L'ONGLET INVENTAIRE AVEC DOUBLE VALIDATION ---
         function startInventoryScanner() {
             document.getElementById('inventory-scan-container').style.display = "block";
+            let searchLastCode = null;
+            let searchLastTime = 0;
+
             codeReader.decodeFromVideoDevice(null, 'video-preview-search', (result, err) => {
                 if (result) {
                     let code = result.text;
-                    codeReader.reset();
-                    document.getElementById('inventory-scan-container').style.display = "none";
-                    showProductDetails(code);
+                    if (code && (code.length === 13 || code.length === 8)) {
+                        let now = Date.now();
+                        
+                        if (code === searchLastCode && (now - searchLastTime) < 800) {
+                            codeReader.reset();
+                            document.getElementById('inventory-scan-container').style.display = "none";
+                            showProductDetails(code);
+                        } else {
+                            searchLastCode = code;
+                            searchLastTime = now;
+                        }
+                    }
                 }
             });
         }
@@ -238,7 +255,7 @@
             document.getElementById('inventory-scan-container').style.display = "none";
         }
 
-        // --- DESIGN INTERFACE SÉLECTION & PLAN ---
+        // --- FORMULAIRE INTERACTIF & PLAN ---
         function openProcessingForm(barcode) {
             const actionZone = document.getElementById('action-zone');
             actionZone.style.display = "block";
@@ -331,7 +348,7 @@
             initZxingScanner();
         }
 
-        // --- CONSULTATION ET RECHERCHE ---
+        // --- AFFICHAGE DES INFOS PRODUIT ---
         function showProductDetails(barcode) {
             const product = memoryCache[barcode];
             const modal = document.getElementById('info-modal');
