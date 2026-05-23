@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>StockPro - Gestion Interactive</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.19.1/umd/index.min.js"></script>
+
+    <style>
+        :root {
+            --primary: #2563eb;
+            --success: #16a34a;
+            --success-light: #f0fdf4;
+            --danger: #dc2626;
+            --dark: #1e293b;
+            --gray: #64748b;
+            --bg: #f8fafc;
+            --card: #ffffff;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg); color: var(--dark); margin: 0; padding: 0;
+            padding-bottom: 90px; -webkit-tap-highlight-color: transparent;
+        }
+
+        .app-bar {
+            background: var(--card); padding: 16px; text-align: center;
+            font-weight: 700; font-size: 18px; border-bottom: 1px solid #e2e8f0;
+        }
+
+        .container { max-width: 480px; margin: 0 auto; padding: 16px; display: none; }
+        .active-tab { display: block; }
+
+        /* Viseur Caméra */
+        .scanner-card {
+            background: #000; border-radius: 16px; overflow: hidden;
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15); position: relative;
+            aspect-ratio: 4/3; border: 1px solid #e2e8f0;
+        }
+        #video-preview, #video-preview-search {
+            width: 100%; height: 100%; object-fit: cover; position: absolute; top: 0; left: 0;
+        }
+        .scanner-overlay {
+            position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+            background: rgba(0,0,0,0.1); pointer-events: none; z-index: 10;
+        }
+        .laser-box {
+            width: 85%; height: 45%; border: 2px solid var(--success); border-radius: 12px;
+            position: relative; box-shadow: 0 0 0 2000px rgba(0, 0, 0, 0.4);
+        }
+
+        /* Formulaires & Cartes */
+        .card-form {
+            background: var(--card); border-radius: 16px; padding: 20px; margin-top: 16px;
+            box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05); border: 1px solid #e2e8f0;
+        }
+
+        .radio-tile-group {
+            display: flex; gap: 12px; margin-bottom: 16px;
+        }
+        .radio-tile {
+            flex: 1; text-align: center; padding: 12px; border: 2px solid #cbd5e1;
+            border-radius: 10px; cursor: pointer; font-weight: 600; transition: all 0.2s;
+        }
+        .radio-tile.selected {
+            border-color: var(--primary); background: var(--primary-light); color: var(--primary);
+        }
+
+        /* Plan de Stockage Interactif */
+        .map-container {
+            position: relative; width: 100%; background: #002244; border-radius: 12px;
+            overflow: hidden; margin-top: 8px; border: 1px solid #cbd5e1; aspect-ratio: 1.22;
+        }
+        .map-bg {
+            position: absolute; inset: 0; width: 100%; height: 100%;
+        }
+        /* Zone rouge personnalisée du plan */
+        .map-zone-red {
+            position: absolute; bottom: 0; left: 0; width: 34%; height: 48%;
+            background: #ff0000; border-top-right-radius: 24px; pointer-events: none;
+        }
+        /* Obstacles rectangulaires rouges verticaux */
+        .map-obstacle-1 {
+            position: absolute; top: 0; left: 63%; width: 4%; height: 26%; background: #ff0000; pointer-events: none;
+        }
+        .map-obstacle-2 {
+            position: absolute; bottom: 18%; left: 63%; width: 4%; height: 24%; background: #ff0000; pointer-events: none;
+        }
+        .map-marker {
+            position: absolute; width: 18px; height: 18px; background: #eab308;
+            border: 3px solid #ffffff; border-radius: 50%; transform: translate(-50%, -50%);
+            box-shadow: 0 0 8px rgba(0,0,0,0.5); z-index: 30; pointer-events: none;
+        }
+
+        /* Champ de recherche */
+        .search-box {
+            width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 10px;
+            box-sizing: border-box; font-size: 16px; margin-bottom: 16px;
+        }
+
+        .input-field { margin-bottom: 14px; }
+        .input-field label { display: block; font-size: 11px; font-weight: 600; color: var(--gray); margin-bottom: 6px; text-transform: uppercase; }
+        .input-field input {
+            width: 100%; padding: 12px; border: 1px solid #cbd5e1; border-radius: 10px; box-sizing: border-box; font-size: 16px;
+        }
+
+        .btn {
+            display: flex; align-items: center; justify-content: center; width: 100%;
+            padding: 14px; background: var(--primary); color: white; border: none; font-weight: 600; border-radius: 10px; cursor: pointer;
+        }
+        .btn-secondary { background: #f1f5f9; color: var(--dark); margin-top: 8px; }
+        .btn-danger { background: var(--danger); margin-bottom: 16px; }
+
+        .list-item {
+            background: var(--card); border: 1px solid #e2e8f0; padding: 14px;
+            border-radius: 12px; margin-bottom: 10px; display: flex; justify-content: space-between; align-items: center;
+        }
+
+        /* Modal d'affichage infos produit */
+        .modal {
+            position: fixed; inset: 0; background: rgba(0,0,0,0.5); display: flex;
+            align-items: center; justify-content: center; z-index: 3000; padding: 16px;
+        }
+        .modal-content {
+            background: #fff; width: 100%; max-width: 440px; border-radius: 16px; padding: 20px; box-sizing: border-box;
+        }
+
+        /* Navigation Dock */
+        .navigation-dock {
+            position: fixed; bottom: 0; left: 0; width: 100%; background: #ffffff;
+            border-top: 1px solid #e2e8f0; display: flex; padding-bottom: 8px; z-index: 2000;
+        }
+        .nav-tab-btn {
+            flex: 1; padding: 14px 0; border: none; background: none;
+            font-size: 13px; font-weight: 600; color: var(--gray); cursor: pointer;
+        }
+        .nav-tab-btn.active { color: var(--primary); }
+    </style>
+</head>
+<body>
+
+    <div class="app-bar">StockPro Asso</div>
+
+    <div id="tab-scan" class="container active-tab">
+        <div class="scanner-card">
+            <video id="video-preview"></video>
+            <div class="scanner-overlay"><div class="laser-box"></div></div>
+        </div>
+        <div id="action-zone" style="display: none;"></div>
+    </div>
+
+    <div id="tab-list" class="container">
+        <input type="text" id="search-input" class="search-box" placeholder="🔍 Rechercher un produit à la main..." oninput="renderInventoryList()">
+        
+        <button class="btn btn-secondary" style="margin-bottom: 16px;" onclick="startInventoryScanner()">📷 Scanner pour voir les infos</button>
+        
+        <div id="inventory-scan-container" style="display:none; margin-bottom: 16px;">
+            <div class="scanner-card" style="aspect-ratio: 16/9;">
+                <video id="video-preview-search"></video>
+            </div>
+            <button class="btn btn-secondary" onclick="stopInventoryScanner()">Fermer le scanneur</button>
+        </div>
+
+        <button class="btn btn-danger" onclick="clearFullInventory()">🗑 Vider l'inventaire complet</button>
+        <div id="ui-list-container"></div>
+    </div>
+
+    <div id="info-modal" class="modal" style="display: none;">
+        <div class="modal-content" id="modal-content-zone"></div>
+    </div>
+
+    <nav class="navigation-dock">
+        <button id="btn-tab-scan" class="nav-tab-btn active" onclick="switchView('scan')">📷 Scanner</button>
+        <button id="btn-tab-list" class="nav-tab-btn" onclick="switchView('list')">📦 Inventaire</button>
+    </nav>
+
+    <script>
+        let memoryCache = JSON.parse(localStorage.getItem('stockpro_memory')) || {}; 
+        let currentInventory = JSON.parse(localStorage.getItem('stockpro_inventory')) || [];
+        
+        const codeReader = new ZXing.BrowserMultiFormatReader();
+        let isScanLocked = false;
+        let selectedType = 'don'; 
+        let currentMarkerCoords = null;
+
+        window.addEventListener('DOMContentLoaded', () => { switchView('scan'); });
+
+        function switchView(target) {
+            document.querySelectorAll('.container').forEach(el => el.classList.remove('active-tab'));
+            document.querySelectorAll('.nav-tab-btn').forEach(el => el.classList.remove('active'));
+            document.getElementById(`tab-${target}`).classList.add('active-tab');
+            document.getElementById(`btn-tab-${target}`).classList.add('active');
+
+            codeReader.reset();
+            stopInventoryScanner();
+
+            if (target === 'scan') {
+                initZxingScanner();
+            } else {
+                renderInventoryList();
+            }
+        }
+
+        // --- NAVIGATION ET SCANNER PRINCIPAL ---
+        function initZxingScanner() {
+            document.getElementById('action-zone').style.display = "none";
+            isScanLocked = false;
+
+            codeReader.decodeFromVideoDevice(null, 'video-preview', (result, err) => {
+                if (result && !isScanLocked) {
+                    let code = result.text;
+                    if (code && (code.length === 13 || code.length === 8)) {
+                        isScanLocked = true;
+                        codeReader.reset();
+                        if (navigator.vibrate) navigator.vibrate(80);
+                        openProcessingForm(code);
+                    }
+                }
+            });
+        }
+
+        // --- SCANNER DEPUIS L'ONGLET INVENTAIRE ---
+        function startInventoryScanner() {
+            document.getElementById('inventory-scan-container').style.display = "block";
+            codeReader.decodeFromVideoDevice(null, 'video-preview-search', (result, err) => {
+                if (result) {
+                    let code = result.text;
+                    codeReader.reset();
+                    document.getElementById('inventory-scan-container').style.display = "none";
+                    showProductDetails(code);
+                }
+            });
+        }
+
+        function stopInventoryScanner() {
+            document.getElementById('inventory-scan-container').style.display = "none";
+        }
+
+        // --- DESIGN INTERFACE SÉLECTION & PLAN ---
+        function openProcessingForm(barcode) {
+            const actionZone = document.getElementById('action-zone');
+            actionZone.style.display = "block";
+
+            const knownProduct = memoryCache[barcode];
+            let name = knownProduct ? knownProduct.name : "";
+            selectedType = knownProduct ? knownProduct.type : 'don';
+            currentMarkerCoords = knownProduct ? knownProduct.coords : null;
+
+            actionZone.innerHTML = `
+                <div class="card-form">
+                    <div style="font-size: 12px; color: var(--gray); margin-bottom: 12px;">EAN : ${barcode}</div>
+                    
+                    <div class="input-field">
+                        <label>Désignation de l'article</label>
+                        <input type="text" id="form-name" value="">
+                    </div>
+                    
+                    <div class="input-field"><label>Destination du produit</label></div>
+                    <div class="radio-tile-group">
+                        <div class="radio-tile ${selectedType === 'don' ? 'selected' : ''}" id="tile-don" onclick="selectProductType('don')">🎁 À Donner</div>
+                        <div class="radio-tile ${selectedType === 'stock' ? 'selected' : ''}" id="tile-stock" onclick="selectProductType('stock')">📦 À Stocker</div>
+                    </div>
+
+                    <div id="map-section" style="display: ${selectedType === 'stock' ? 'block' : 'none'}; margin-bottom: 16px;">
+                        <div class="input-field"><label>Cliquez sur l'emplacement exact du simulateur :</label></div>
+                        <div class="map-container" onclick="handleMapClick(event, 'main-marker')">
+                            <div class="map-bg">
+                                <div class="map-zone-red"></div>
+                                <div class="map-obstacle-1"></div>
+                                <div class="map-obstacle-2"></div>
+                            </div>
+                            <div id="main-marker" class="map-marker" style="display: none;"></div>
+                        </div>
+                    </div>
+
+                    <button class="btn" id="btn-submit-save">💾 Enregistrer l'article</button>
+                    <button class="btn btn-secondary" onclick="initZxingScanner()">Annuler</button>
+                </div>
+            `;
+
+            document.getElementById('form-name').value = name;
+            if(currentMarkerCoords) {
+                updateVisualMarker('main-marker', currentMarkerCoords.x, currentMarkerCoords.y);
+            }
+
+            document.getElementById('btn-submit-save').onclick = function() { saveData(barcode); };
+            document.getElementById('form-name').focus();
+        }
+
+        function selectProductType(type) {
+            selectedType = type;
+            document.getElementById('tile-don').classList.toggle('selected', type === 'don');
+            document.getElementById('tile-stock').classList.toggle('selected', type === 'stock');
+            document.getElementById('map-section').style.display = type === 'stock' ? 'block' : 'none';
+        }
+
+        function handleMapClick(event, markerId) {
+            const container = event.currentTarget;
+            const rect = container.getBoundingClientRect();
+            const x = ((event.clientX - rect.left) / rect.width) * 100;
+            const y = ((event.clientY - rect.top) / rect.height) * 100;
+
+            currentMarkerCoords = { x, y };
+            updateVisualMarker(markerId, x, y);
+        }
+
+        function updateVisualMarker(id, x, y) {
+            const marker = document.getElementById(id);
+            if (marker) {
+                marker.style.left = x + '%';
+                marker.style.top = y + '%';
+                marker.style.display = 'block';
+            }
+        }
+
+        function saveData(barcode) {
+            const name = document.getElementById('form-name').value.trim();
+            if (!name) { alert("Le nom est obligatoire."); return; }
+            if (selectedType === 'stock' && !currentMarkerCoords) { alert("Veuillez marquer un emplacement sur le plan."); return; }
+
+            let productData = { name: name, type: selectedType, coords: selectedType === 'stock' ? currentMarkerCoords : null };
+            
+            memoryCache[barcode] = productData;
+            localStorage.setItem('stockpro_memory', JSON.stringify(memoryCache));
+
+            currentInventory.push({ id: Date.now(), barcode: barcode, ...productData, date: new Date().toLocaleDateString('fr-FR') });
+            localStorage.setItem('stockpro_inventory', JSON.stringify(currentInventory));
+
+            initZxingScanner();
+        }
+
+        // --- CONSULTATION ET RECHERCHE ---
+        function showProductDetails(barcode) {
+            const product = memoryCache[barcode];
+            const modal = document.getElementById('info-modal');
+            const zone = document.getElementById('modal-content-zone');
+
+            if (!product) {
+                zone.innerHTML = `<h3>Code inconnu</h3><p>Le produit ${barcode} n'est pas encore enregistré.</p><button class="btn" onclick="closeModal()">Fermer</button>`;
+                modal.style.display = 'flex';
+                return;
+            }
+
+            zone.innerHTML = `
+                <h2 style="margin-top:0;">${product.name}</h2>
+                <p><strong>Code EAN :</strong> ${barcode}</p>
+                <p><strong>Destination :</strong> ${product.type === 'don' ? '🎁 Don immédiat' : '📦 Stockage'}</p>
+                
+                ${product.type === 'stock' ? `
+                    <div class="map-container" style="pointer-events:none; margin-top:10px;">
+                        <div class="map-bg">
+                            <div class="map-zone-red"></div>
+                            <div class="map-obstacle-1"></div>
+                            <div class="map-obstacle-2"></div>
+                        </div>
+                        <div id="modal-marker" class="map-marker"></div>
+                    </div>
+                ` : ''}
+                <button class="btn" style="margin-top:15px;" onclick="closeModal()">Fermer la fiche</button>
+            `;
+
+            modal.style.display = 'flex';
+
+            if (product.type === 'stock' && product.coords) {
+                setTimeout(() => updateVisualMarker('modal-marker', product.coords.x, product.coords.y), 50);
+            }
+        }
+
+        function closeModal() { document.getElementById('info-modal').style.display = 'none'; if(document.getElementById('tab-list').classList.contains('active-tab')) renderInventoryList(); }
+
+        function renderInventoryList() {
+            const container = document.getElementById('ui-list-container');
+            const query = document.getElementById('search-input').value.toLowerCase().trim();
+            container.innerHTML = "";
+
+            let filtered = currentInventory.filter(item => item.name.toLowerCase().includes(query) || item.barcode.includes(query));
+
+            if (filtered.length === 0) {
+                container.innerHTML = `<div style="text-align:center; color:var(--gray); padding:30px 0;">Aucun article trouvé.</div>`;
+                return;
+            }
+
+            [...filtered].reverse().forEach((item, index) => {
+                container.innerHTML += `
+                    <div class="list-item" onclick="showProductDetails('${item.barcode}')" style="cursor:pointer;">
+                        <div>
+                            <strong>${item.name}</strong><br>
+                            <span style="font-size:12px; color:var(--gray);">Code: ${item.barcode}</span>
+                        </div>
+                        <span style="font-size:18px;">${item.type === 'don' ? '🎁' : '📦'}</span>
+                    </div>
+                `;
+            });
+        }
+
+        function clearFullInventory() {
+            if (confirm("Voulez-vous vider l'inventaire ? (Le cache reste mémorisé).")) {
+                currentInventory = []; localStorage.setItem('stockpro_inventory', JSON.stringify(currentInventory)); renderInventoryList();
+            }
+        }
+    </script>
+</body>
+</html>
